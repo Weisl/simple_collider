@@ -1110,6 +1110,15 @@ class OBJECT_OT_add_bounding_object():
     @staticmethod
     def custom_set_parent(context, parent, child):
         """Custom set parent"""
+        # Respect the "Parent Colliders to Base Objects" preference.  When it is
+        # off the collider must stay unparented: it is already built at the
+        # correct world position via location/rotation/scale (see
+        # primitive_postprocessing), so no transform juggling is needed.  Without
+        # this guard every shape re-parents the collider here, immediately after
+        # primitive_postprocessing cleared the parent - the reported bug.
+        prefs = context.preferences.addons[base_package].preferences
+        if not prefs.use_parent_to:
+            return
         # Direct Python assignment avoids bpy.ops.object.parent_set(), which
         # triggers a full depsgraph evaluation on every call.  With O(N)
         # islands that compounds to O(N) depsgraph rebuilds each growing more
@@ -1888,9 +1897,20 @@ class OBJECT_OT_add_bounding_object():
                 print("Update to a newer Blender Version to access all addon features")
 
         if not self.prefs.use_parent_to:
-            mtx = bounding_object.matrix_world
+            # Colliders are built unparented (generate_*_object creates them from
+            # scratch, and copy_object_as_collider clears any inherited parent),
+            # with location/rotation/scale already set to the intended world
+            # transform.  Clearing the parent therefore needs no transform
+            # preservation.
+            #
+            # Do NOT round-trip matrix_world here: it is only refreshed by the
+            # depsgraph, which has not evaluated since the shape generator set
+            # location, so it still holds the stale 3D-cursor/origin placement.
+            # Writing it back decomposes into location/rotation/scale and snaps
+            # the collider away from its computed centre - the same stale-matrix
+            # hazard custom_set_parent() documents and avoids by rebuilding from
+            # loc/rot/sca.
             bounding_object.parent = None
-            bounding_object.matrix_world = mtx
 
         prefs = bpy.context.preferences.addons[base_package].preferences
         if context.scene.active_physics_material:
